@@ -1,6 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
-#include "DungeonGameMode.h"
+#include "Core/DungeonGameMode.h"
 
 ADungeonGameMode::ADungeonGameMode()
 {

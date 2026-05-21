@@ -1,6 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
-#include "DungeonCharacter.h"
+#include "Core/DungeonCharacter.h"
 #include "Engine/LocalPlayer.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -11,6 +11,8 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputActionValue.h"
 #include "Dungeon.h"
+#include "Blueprint/UserWidget.h"
+#include "Core/BaseEnemyCharacter.h"
 
 ADungeonCharacter::ADungeonCharacter()
 {
@@ -48,6 +50,14 @@ ADungeonCharacter::ADungeonCharacter()
 
 	// Note: The skeletal mesh and anim blueprint references on the Mesh component (inherited from Character) 
 	// are set in the derived blueprint asset named ThirdPersonCharacter (to avoid direct content references in C++)
+
+	bIsAiming = false;
+	
+	DefaultArmLength = 400.0f;
+	AimArmLength = 150.0f;     // 瞄准时拉近距离
+
+	DefaultSocketOffset = FVector(0.0f, 50.0f, 50.0f);
+	AimSocketOffset = FVector(0.0f, 70.0f, 50.0f);  // 瞄准时向右上方偏移，形成越肩视角
 }
 
 void ADungeonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -65,6 +75,14 @@ void ADungeonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 
 		// Looking
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &ADungeonCharacter::Look);
+
+		// Aiming
+		EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &ADungeonCharacter::StartAiming);
+		EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Completed, this, &ADungeonCharacter::StopAiming);
+
+		// Shooting
+		EnhancedInputComponent->BindAction(ShootAction, ETriggerEvent::Triggered, this, &ADungeonCharacter::Shoot);
+
 	}
 	else
 	{
@@ -130,4 +148,125 @@ void ADungeonCharacter::DoJumpEnd()
 {
 	// signal the character to stop jumping
 	StopJumping();
+}
+
+void ADungeonCharacter::StartAiming() {
+
+
+	bIsAiming = true;
+	// 可同时降低移动速度
+	GetCharacterMovement()->MaxWalkSpeed = 250.0f;
+
+	// 显示准星
+	if (CrosshairWidgetInstance) {
+		CrosshairWidgetInstance->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+
+	// 禁用角色朝向移动方向
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+	// 启用角色 Yaw 轴强制跟随控制器 (摄像机/准星) 旋转
+	bUseControllerRotationYaw = true;
+}
+
+void ADungeonCharacter::StopAiming() {
+	bIsAiming = false;
+	GetCharacterMovement()->MaxWalkSpeed = 500.0f;
+
+	// 恢复角色朝向移动方向
+	GetCharacterMovement()->bOrientRotationToMovement = true;
+
+	// 禁用角色 Yaw 轴跟随控制器旋转
+	bUseControllerRotationYaw = false;
+
+	// 隐藏准星
+	if (CrosshairWidgetInstance)
+	{
+		CrosshairWidgetInstance->SetVisibility(ESlateVisibility::Hidden);
+	}
+}
+
+void ADungeonCharacter::Shoot() {
+	if (!bIsAiming) return;
+
+	UCameraComponent* pCamera = FindComponentByClass<UCameraComponent>();
+	if (!pCamera) return;
+
+	// 1. 计算射线起点与终点
+	FVector TraceStart = pCamera->GetComponentLocation();
+	FVector TraceEnd = TraceStart + (pCamera->GetForwardVector() * WeaponRange);
+
+	// 2. 配置射线检测参数
+	FHitResult HitResult;
+	FCollisionQueryParams QueryParams;
+	QueryParams.AddIgnoredActor(this); // 忽略角色自身，防止射中自己
+	QueryParams.bTraceComplex = true;  // 使用复杂碰撞以获得更精确的命中位置
+
+	// 3. 执行射线检测 (这里使用 Visibility 通道，确保敌人的 Mesh 或胶囊体响应该通道)
+	bool bHit = GetWorld()->LineTraceSingleByChannel(
+		HitResult,
+		TraceStart,
+		TraceEnd,
+		ECC_Visibility,
+		QueryParams
+	);
+
+	// 4. 结果处理与命中提示
+	FVector EndPoint = TraceEnd; // 默认终点为射线最远端
+
+	if (bHit && HitResult.GetActor())
+	{
+		EndPoint = HitResult.ImpactPoint;
+
+		// 尝试转换为 Enemy 类，判断是否击中敌人
+		ABaseEnemyCharacter* HitEnemy = Cast<ABaseEnemyCharacter>(HitResult.GetActor());
+		if (HitEnemy)
+		{
+			// 命中提示 1: 打印日志
+			UE_LOG(LogTemp, Warning, TEXT("Hit Enemy: %s"), *HitEnemy->GetName());
+
+			// 命中提示 2: 在命中位置绘制一个红色的调试球体
+			DrawDebugSphere(GetWorld(), HitResult.ImpactPoint, 10.f, 12, FColor::Red, false, 2.0f);
+		}
+		else
+		{
+			// 击中了环境或其他物体 (绘制蓝色球体)
+			DrawDebugSphere(GetWorld(), HitResult.ImpactPoint, 10.f, 12, FColor::Blue, false, 2.0f);
+		}
+	}
+
+	// 绘制射线轨迹 (绿色表示整体轨迹)
+	DrawDebugLine(GetWorld(), TraceStart, EndPoint, FColor::Green, false, 2.0f, 0, 1.0f);
+}
+
+void ADungeonCharacter::BeginPlay() {
+	Super::BeginPlay();
+
+	// 确保我们在蓝图中配置了准星类
+	if (CrosshairWidgetClass)
+	{
+		// 实例化 Widget
+		CrosshairWidgetInstance = CreateWidget<UUserWidget>(GetWorld(), CrosshairWidgetClass);
+
+		if (CrosshairWidgetInstance)
+		{
+			// 添加到屏幕，但初始状态设为隐藏
+			CrosshairWidgetInstance->AddToViewport();
+			CrosshairWidgetInstance->SetVisibility(ESlateVisibility::Hidden);
+		}
+	}
+	else {
+		UE_LOG(LogDungeon, Error, TEXT("CrosshairWidgetClass is null !"));
+	}
+}
+
+void ADungeonCharacter::Tick(float DeltaTime) {
+	Super::Tick(DeltaTime);
+
+	float TargetLength = bIsAiming ? AimArmLength : DefaultArmLength;
+	FVector TargetOffset = bIsAiming ? AimSocketOffset : DefaultSocketOffset;
+
+	// Set CameraBoom.ArmLength (10.0f) 是平滑过渡的速度, 可根据手感调节
+	GetCameraBoom()->TargetArmLength = FMath::FInterpTo(GetCameraBoom()->TargetArmLength, TargetLength, DeltaTime, 10.0f);
+	GetCameraBoom()->SocketOffset = FMath::VInterpTo(GetCameraBoom()->SocketOffset, TargetOffset, DeltaTime, 10.0f);
+
 }

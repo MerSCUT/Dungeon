@@ -1,7 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 
-#include "Tile.h"
+#include "TerrainSystem/Tile.h"
 
 // Sets default values
 ATile::ATile()
