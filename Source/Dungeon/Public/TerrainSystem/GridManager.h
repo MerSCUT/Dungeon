@@ -49,7 +49,7 @@ public:
 	TSubclassOf<ATile> TileClass;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Grid|Data")
-	FString MapFilePath = TEXT("Dungeon/Data/Map_01.json");
+	FString MapFilePath = TEXT("Dungeon/Environments/Datas/Map_01.json");
 
 protected:
 	// Called when the game starts or when spawned
